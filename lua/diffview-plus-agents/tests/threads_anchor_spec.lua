@@ -4,15 +4,20 @@ local LOCAL, COMMIT, STAGE = 1, 2, 3
 
 describe("diffview-plus-agents.threads.anchor", function()
   local original_rev = package.loaded["diffview.vcs.rev"]
+  local original_api = package.loaded["diffview.api"]
 
   before_each(function()
     package.loaded["diffview.vcs.rev"] = {
       RevType = { "LOCAL", "COMMIT", "STAGE", LOCAL = LOCAL, COMMIT = COMMIT, STAGE = STAGE },
     }
+    package.loaded["diffview.api"] = {
+      line_map = dofile(vim.g.diffview_plus_test_root .. "/lua/diffview/line_map.lua"),
+    }
   end)
 
   after_each(function()
     package.loaded["diffview.vcs.rev"] = original_rev
+    package.loaded["diffview.api"] = original_api
   end)
 
   describe("capture", function()

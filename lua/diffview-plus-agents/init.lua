@@ -47,6 +47,13 @@ function M.setup(opts)
     return
   end
 
+  -- Added in the oldest supported version.
+  local has_api, api = pcall(require, "diffview.api")
+  if not (has_api and api.line_map and api.line_map.map_range) then
+    notify("diffview-plus.nvim 0.41 or later is required, please update it", vim.log.levels.ERROR)
+    return
+  end
+
   if M._status_provider then
     overview.unregister_status_provider(M._status_provider)
     M._status_provider = nil
