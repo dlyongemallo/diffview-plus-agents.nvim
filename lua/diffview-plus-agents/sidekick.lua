@@ -56,6 +56,18 @@ local function describe_session(state)
   return tool .. " (" .. backend .. ")"
 end
 
+---Whether sidekick is installed, but older than the oldest supported version.
+---This loads sidekick, so only call it when the user is about to use it.
+---@return boolean
+local function is_sidekick_outdated()
+  if not pcall(require, "sidekick.cli") then
+    return false
+  end
+  -- Added in 2.0.0.
+  local ok, procs = pcall(require, "sidekick.cli.procs")
+  return not (ok and procs.env)
+end
+
 ---Resolve a single session for an active flow, prompting the user when
 ---more than one agent is attached to the same worktree. Calls `cb(state)`
 ---with the chosen state, or `cb(nil)` and a notification when nothing
@@ -67,6 +79,11 @@ end
 ---@param action string # Verb for the picker prompt ("focus", "send to").
 ---@param cb fun(state: table?)
 local function pick_session(path, action, cb)
+  if is_sidekick_outdated() then
+    notify("sidekick.nvim 2.0.0 or later is required, please update it", vim.log.levels.ERROR)
+    cb(nil)
+    return
+  end
   local matches = states_for(path)
   if #matches == 0 then
     notify(("no attached session for %s"):format(path or "?"), vim.log.levels.INFO)

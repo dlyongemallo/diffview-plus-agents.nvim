@@ -10,6 +10,7 @@ local function reset()
     "diffview-plus-agents.sidekick",
     "sidekick.cli",
     "sidekick.cli.state",
+    "sidekick.cli.procs",
     "diffview.lib",
   }) do
     package.loaded[m] = nil
@@ -53,6 +54,7 @@ local function stub_sidekick_cli()
       table.insert(recorded.sent, opts)
     end,
   }
+  package.loaded["sidekick.cli.procs"] = { env = function() end }
 end
 
 ---Install a fake `sidekick.cli.state` whose `get()` returns the given
@@ -214,6 +216,65 @@ describe("diffview-plus-agents.sidekick integration", function()
       DiffviewGlobal.emitter:emit("worktree_overview_entered", nil, { path = "/my/wt" })
 
       assert.equals(0, #recorded.opened)
+    end)
+  end)
+
+  describe("sidekick version", function()
+    local notified, original_notify
+
+    before_each(function()
+      notified = {}
+      original_notify = vim.notify
+      vim.notify = function(msg)
+        notified[#notified + 1] = msg
+      end
+      package.loaded["diffview.lib"] = {
+        get_current_view = function()
+          return { adapter = { ctx = { toplevel = "/my/wt" } } }
+        end,
+      }
+      stub_sidekick_state({ terminal_session("claude", "/my/wt", "sid-1") })
+      require("diffview-plus-agents.sidekick").setup({
+        focus_keymap = "<F6>",
+        send_keymap = "<F5>",
+      })
+    end)
+
+    after_each(function()
+      require("diffview-plus-agents.sidekick").cleanup()
+      vim.notify = original_notify
+    end)
+
+    local function press(keys)
+      vim.api.nvim_feedkeys(vim.keycode(keys), "mx", false)
+    end
+
+    it("asks for an update when a keymap needs a newer one", function()
+      package.loaded["sidekick.cli.procs"] = {}
+      -- Setting up does not complain, as sidekick may not be loaded yet.
+      assert.same({}, notified)
+
+      press("<F6>")
+      press("V<F5>")
+      assert.equals("n", vim.fn.mode())
+      assert.equals(0, #recorded.opened)
+      assert.equals(0, #recorded.sent)
+      assert.equals(2, #notified)
+      for _, msg in ipairs(notified) do
+        assert.is_truthy(msg:find("sidekick.nvim 2.0.0", 1, true))
+      end
+    end)
+
+    it("reports no session, not an old version, without sidekick", function()
+      package.loaded["sidekick.cli"] = nil
+      package.loaded["sidekick.cli.procs"] = nil
+      stub_sidekick_state({})
+      press("<F6>")
+      press("V<F5>")
+      assert.equals(2, #notified)
+      for _, msg in ipairs(notified) do
+        assert.is_truthy(msg:find("no attached session", 1, true))
+      end
     end)
   end)
 
