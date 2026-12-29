@@ -11,6 +11,7 @@ local function reset()
     "sidekick.cli",
     "sidekick.cli.state",
     "sidekick.cli.procs",
+    "diffview-plus-agents.selection",
     "diffview.lib",
   }) do
     package.loaded[m] = nil
@@ -275,6 +276,182 @@ describe("diffview-plus-agents.sidekick integration", function()
       for _, msg in ipairs(notified) do
         assert.is_truthy(msg:find("no attached session", 1, true))
       end
+    end)
+  end)
+
+  describe("send_keymap", function()
+    local view, notified, original_notify
+
+    ---Show `lines` as window `symbol` of a diff, with `ctx` overriding what
+    ---the window is described as.
+    local function show(lines, symbol, ctx)
+      vim.cmd("enew!")
+      vim.bo.filetype = "lua"
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+      vim.bo.modified = false
+      local win = {
+        id = vim.api.nvim_get_current_win(),
+        file = {},
+        is_nulled = function()
+          return false
+        end,
+        diff_buf_ctx = function()
+          return vim.tbl_extend("force", {
+            symbol = symbol,
+            layout_name = "diff2_horizontal",
+            path = "lua/{selection}.lua",
+            rev = { type = "LOCAL" },
+          }, ctx or {})
+        end,
+      }
+      view = {
+        adapter = { ctx = { toplevel = "/my/wt" } },
+        cur_layout = { symbols = { "a", "b" }, [symbol] = win },
+      }
+      return win
+    end
+
+    ---Press `keys` followed by the mapping, and return the message sent.
+    local function send(keys)
+      recorded.sent = {}
+      local typed = vim.api.nvim_replace_termcodes(keys .. "<F5>", true, false, true)
+      vim.api.nvim_feedkeys(typed, "mx", false)
+      local opts = recorded.sent[1]
+      return opts and vim.tbl_map(function(line)
+        return line[1][1]
+      end, opts.text)
+    end
+
+    before_each(function()
+      notified = {}
+      original_notify = vim.notify
+      vim.notify = function(msg)
+        notified[#notified + 1] = msg
+      end
+      package.loaded["diffview.lib"] = {
+        get_current_view = function()
+          return view
+        end,
+      }
+      stub_sidekick_state({ terminal_session("claude", "/my/wt", "sid-1") })
+      require("diffview-plus-agents.sidekick").setup({ send_keymap = "<F5>" })
+    end)
+
+    after_each(function()
+      require("diffview-plus-agents.sidekick").cleanup()
+      vim.notify = original_notify
+      vim.cmd("enew!")
+    end)
+
+    it("sends the selection with its path, lines, side, and revision", function()
+      show({ "one", "  two", "  three", "four" }, "b")
+      assert.same({
+        "lua/{selection}.lua:2-3 (new side, working tree)",
+        "```lua",
+        "  two",
+        "  three",
+        "```",
+      }, send("2GVj"))
+      assert.same({ session = "sid-1" }, recorded.sent[1].filter)
+      assert.is_nil(recorded.sent[1].submit)
+      assert.equals("n", vim.fn.mode())
+    end)
+
+    it("handles a selection made upwards, and one within a line", function()
+      show({ "one", "two", "three four" }, "b")
+      assert.same({ "two", "three four" }, vim.list_slice(send("3GVk"), 3, 4))
+      local message = send("3G0wve")
+      assert.equals("lua/{selection}.lua:3 (new side, working tree)", message[1])
+      assert.equals("four", message[3])
+    end)
+
+    it("sends a block made with `$` through the end of every line", function()
+      show({ "abc", "defghijkl", "xyz" }, "b")
+      assert.same({ "abc", "defghijkl", "xyz" }, vim.list_slice(send("gg0<C-v>2j$"), 3, 5))
+      assert.same({ "abc", "defg" }, vim.list_slice(send("gg0<C-v>j3l"), 3, 4))
+      show({ "abc", "d", "efghij" }, "b")
+      assert.same({ "bc", "", "fghij" }, vim.list_slice(send("gg0l<C-v>2j$"), 3, 5))
+      show({ "a\tb", "cdefghijklmn" }, "b")
+      assert.same({ "    b", "ghijklmn" }, vim.list_slice(send("2G04l<C-v>k$"), 3, 4))
+    end)
+
+    it("leaves out a line that an exclusive selection ends at the start of", function()
+      local selection = vim.o.selection
+      vim.o.selection = "exclusive"
+      show({ "one", "two" }, "b")
+      local ok, message = pcall(send, "gg0vj0")
+      vim.o.selection = selection
+      assert(ok, message)
+      assert.equals("lua/{selection}.lua:1 (new side, working tree)", message[1])
+      assert.equals("one", message[3])
+    end)
+
+    it("names the revision", function()
+      local sha = ("1a2b"):rep(10)
+      for expected, ctx in pairs({
+        ["(old side, commit 1a2b1a2b1a2b)"] = { rev = { type = "COMMIT", commit = sha } },
+        ["(old side, commit #head)"] = { rev = { type = "COMMIT", commit = "#head" } },
+        ["(old side, index)"] = { rev = { type = "STAGE", stage = 0 } },
+        ["(ours)"] = { rev = { type = "STAGE", stage = 2 }, layout_name = "diff3_horizontal" },
+        ["(working tree)"] = { layout_name = "diff1_inline" },
+      }) do
+        show({ "one" }, "a", ctx)
+        assert.equals("lua/{selection}.lua:1 " .. expected, send("V")[1])
+      end
+      show({ "one" }, "b", { rev = { type = "CUSTOM" }, layout_name = "diff1_plain" })
+      assert.equals("lua/{selection}.lua:1", send("V")[1])
+    end)
+
+    it("says when the text is not what is on disk", function()
+      show({ "one" }, "b")
+      vim.bo.modified = true
+      assert.equals(
+        "lua/{selection}.lua:1 (new side, working tree, with unsaved changes)",
+        send("V")[1]
+      )
+    end)
+
+    it("uses a fence that the text cannot close", function()
+      show({ "````", "x" }, "b")
+      local message = send("VG")
+      assert.equals("`````lua", message[2])
+      assert.equals("`````", message[#message])
+    end)
+
+    it("sends nothing from a side without content", function()
+      show({ "" }, "b").is_nulled = function()
+        return true
+      end
+      assert.is_nil(send("V"))
+      assert.equals(1, #notified)
+      assert.equals("n", vim.fn.mode())
+    end)
+
+    it("sends only the text from other windows", function()
+      show({ "one", "two" }, "b")
+      view.cur_layout.b.id = -1
+      assert.same({ "one", "two" }, send("VG"))
+    end)
+
+    it("keeps the selection while the user picks an agent", function()
+      show({ "one", "two" }, "b")
+      stub_sidekick_state({
+        terminal_session("claude", "/my/wt", "sid-A"),
+        terminal_session("codex", "/my/wt", "sid-B"),
+      })
+      local original = vim.ui.select
+      local choose
+      vim.ui.select = function(items, _, on_choice)
+        choose = function()
+          on_choice(items[2])
+        end
+      end
+      send("V")
+      vim.ui.select = original
+      vim.cmd("enew!")
+      choose()
+      assert.same({ session = "sid-B" }, recorded.sent[1].filter)
+      assert.equals("one", recorded.sent[1].text[3][1][1])
     end)
   end)
 
