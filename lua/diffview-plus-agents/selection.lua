@@ -21,7 +21,7 @@ end
 ---@param view table?
 ---@param winid integer
 ---@return table?
-local function diff_window(view, winid)
+function M.diff_window(view, winid)
   local layout = view and view.cur_layout
   for _, symbol in ipairs(layout and layout.symbols or {}) do
     local win = layout[symbol]
@@ -112,7 +112,7 @@ function M.message(view)
       lines[#lines + 1] = rest_of_row(lnum, left)
     end
   end
-  local win = diff_window(view, vim.api.nvim_get_current_win())
+  local win = M.diff_window(view, vim.api.nvim_get_current_win())
   if not win then
     return lines
   end
