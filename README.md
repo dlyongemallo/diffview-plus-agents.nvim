@@ -7,7 +7,7 @@ The plugin fills the status column of `:DiffviewWorktreeOverview` with per-workt
 ## Requirements
 
 - Neovim ≥ 0.10.0.
-- [diffview-plus.nvim](https://github.com/dlyongemallo/diffview-plus.nvim) >= 0.39.
+- [diffview-plus.nvim](https://github.com/dlyongemallo/diffview-plus.nvim) >= 0.40.
 - [sidekick.nvim](https://github.com/folke/sidekick.nvim) >= 2.0.0.
 
 ## Install
@@ -93,7 +93,17 @@ Sidekick models two kinds of session: those it launched itself from inside nvim 
 
 The `<CR>` handler stays passive on purpose: when you drill into a diff you don't want tmux to pull the rug out from under you. `<leader>aw` is the explicit "take me to the agent" gesture.
 
-`<leader>av` only makes sense from inside a DiffView; the mapping is visual-mode only. On ambiguous worktrees (more than one agent in the same cwd) it also pops `vim.ui.select` so source code never silently leaves for the wrong agent.
+`<leader>av` only makes sense from inside a DiffView; the mapping is visual-mode only. The agent receives the selected text together with its path, lines, side, and revision:
+
+````
+lua/foo.lua:42-43 (old side, commit 1a2b3c4d5e6f)
+```lua
+local ok, err = load(path)
+return ok
+```
+````
+
+It is put in the agent's prompt without pressing Enter, so you can add a question first. On ambiguous worktrees (more than one agent in the same cwd) it also pops `vim.ui.select` so source code never silently leaves for the wrong agent.
 
 ### Mechanics worth knowing
 

@@ -9,7 +9,7 @@ end
 ---@class DiffviewPlusAgents.Sidekick.Config
 ---@field show_on_enter boolean # Auto-show the agent's pane (sidekick float or tmux window) for the chosen worktree on `<CR>` in the overview.
 ---@field focus_keymap string|false # Normal-mode key that focuses the agent attached to the worktree the user is on (overview row or DiffView tab). For sidekick-launched sessions this shows the float; for sessions discovered in bare tmux panes it `tmux select-window`s to the agent's pane. Set to `false` to skip the mapping.
----@field send_keymap string|false # Visual-mode key that sends the current selection to the agent attached to the DiffView's worktree. Set to `false` to skip the mapping.
+---@field send_keymap string|false # Visual-mode key that sends the current selection, with its path, lines, and revision, to the agent attached to the DiffView's worktree. Set to `false` to skip the mapping.
 ---@field sync_tab_cwd boolean # Keep the overview tab's working directory synced to the worktree under the cursor so sidekick's launch commands (`<leader>as`, `<leader>a<tool>`) attach the new agent to the right worktree. Sidekick reads `vim.fn.getcwd(0)` at `Session.new` time; without this it would pick up whatever directory the overview was opened from.
 ---@field follow_attach boolean # On `SidekickCliAttach` for a tmux-backed session (`mux.create = "window"` or `"split"`), `tmux select-pane` to the new pane so the user ends up at the agent after `<leader>as`/`<leader>aa`. For terminal-backed sessions this is a no-op (sidekick's own `focus = true` already handles those).
 
@@ -143,17 +143,11 @@ function M._sync_tab_cwd()
   pcall(vim.cmd.tcd, vim.fn.fnameescape(target))
 end
 
----Resolve the worktree path owning the current DiffView tab, if any.
----Overview rows are deliberately not consulted here: the "send hunk back"
----flow is only sensible from within a DiffView.
----@return string?
-local function current_diffview_path()
+---The view of the current tab, if any.
+---@return table?
+local function current_view()
   local ok, lib = pcall(require, "diffview.lib")
-  if not ok then
-    return nil
-  end
-  local view = lib.get_current_view()
-  return view and view.adapter and view.adapter.ctx and view.adapter.ctx.toplevel
+  return ok and lib.get_current_view() or nil
 end
 
 ---Bring the agent's pane into view. For sidekick-launched sessions
@@ -454,22 +448,30 @@ function M.setup(opts)
 
   if cfg.send_keymap then
     install_keymap("x", cfg.send_keymap, function()
-      -- Visual-mode Lua callbacks run while still in visual mode, so the
-      -- `'<`/`'>` marks that `sidekick.cli.send`'s `{selection}` template
-      -- reads still point at the PREVIOUS selection. Feed `<Esc>` first
-      -- so the marks flush to the current one before we send.
+      -- Taken while visual mode is still active, as the picker below ends it.
+      -- For the same reason, sidekick's own `{selection}` cannot be used.
+      local view = current_view()
+      local message = require("diffview-plus-agents.selection").message(view)
       vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
-      local cwd = current_diffview_path()
+      if not message then
+        notify("this side of the diff has no text to send", vim.log.levels.INFO)
+        return
+      end
+      -- Overview rows are deliberately not consulted here.
+      local cwd = view and view.adapter and view.adapter.ctx and view.adapter.ctx.toplevel
       pick_session(cwd, "send selection to", function(state)
         if not state or not state.session then
           return
         end
         require("sidekick.cli").send({
-          msg = "{selection}",
+          -- Unlike `msg`, this is not searched for `{placeholders}`.
+          text = vim.tbl_map(function(line)
+            return { { line } }
+          end, message),
           filter = { session = state.session.id },
         })
       end)
-    end, { desc = "Send hunk to this worktree's agent" })
+    end, { desc = "Send selection to this worktree's agent" })
   end
 end
 
