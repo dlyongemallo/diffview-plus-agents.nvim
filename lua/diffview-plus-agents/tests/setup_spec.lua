@@ -61,6 +61,7 @@ local function stub_overview()
     end,
   }
   package.loaded["diffview.scene.views.worktree_overview.worktree_overview_view"] = overview
+  package.loaded["diffview.api"] = { line_map = { map_range = function() end } }
   return registered
 end
 
@@ -94,6 +95,7 @@ end
 
 local function unstub()
   package.loaded["diffview.scene.views.worktree_overview.worktree_overview_view"] = nil
+  package.loaded["diffview.api"] = nil
 end
 
 describe("diffview-plus-agents setup", function()
@@ -129,6 +131,24 @@ describe("diffview-plus-agents setup", function()
     -- `rcarriga/nvim-notify`); the message is the actual error.
     assert.equals("diffview+agents", notified.opts and notified.opts.title)
     assert.is_truthy(notified.msg:find("diffview-plus.nvim", 1, true))
+  end)
+
+  it("asks for an update when diffview-plus is too old", function()
+    local registered = stub_overview()
+    local original = vim.notify
+    for _, api in ipairs({ false, {}, { line_map = {} } }) do
+      package.loaded["diffview.api"] = api or nil
+      local notified
+      vim.notify = function(msg, level)
+        notified = { msg = msg, level = level }
+      end
+      require("diffview-plus-agents").setup({ sidekick = {} })
+      vim.notify = original
+
+      assert.equals(vim.log.levels.ERROR, notified and notified.level)
+      assert.is_truthy(notified.msg:find("0.41", 1, true))
+      assert.equals(0, #registered)
+    end
   end)
 
   it("errors when the overview module is reachable but diffview-plus is not loaded", function()

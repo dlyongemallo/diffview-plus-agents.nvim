@@ -110,36 +110,6 @@ function M.capture(view, winid, first, last)
   }
 end
 
----@param hunks integer[][] # As returned by `vim.diff()`, i.e., ascending.
----@param first integer
----@param last integer
----@return integer first
----@return integer last # Before `first` when nothing is left of the lines.
----@return boolean changed
-local function follow(hunks, first, last)
-  local new_first, new_last, changed = first, last, false
-  for _, hunk in ipairs(hunks) do
-    local start_a, count_a, start_b, count_b = unpack(hunk)
-    -- With a count of 0, the start is the line before the hunk.
-    local from_a = count_a == 0 and start_a + 1 or start_a
-    local from_b = count_b == 0 and start_b + 1 or start_b
-    local after_a, after_b = from_a + count_a, from_b + count_b
-    if from_a > last then
-      break
-    end
-    if first >= after_a then
-      new_first = first + after_b - after_a
-    else
-      changed = true
-      if first >= from_a then
-        new_first = from_b
-      end
-    end
-    new_last = last >= after_a and last + after_b - after_a or after_b - 1
-  end
-  return new_first, new_last, changed
-end
-
 ---Find where an anchor is in the text that its side has now.
 ---@param anchor DiffviewPlusAgents.Anchor
 ---@param snapshot string
@@ -156,13 +126,14 @@ function M.locate(anchor, snapshot, lines)
     return { state = "changed" }
   end
 
+  local map_range = require("diffview.api").line_map.map_range
   local first, last = unpack(anchor.lines)
   -- `linematch` pairs up similar lines, for a tighter fit than a whole hunk.
   local new_first, new_last, changed =
-    follow(diff(snapshot, text, { result_type = "indices", linematch = 60 }), first, last)
+    map_range(diff(snapshot, text, { result_type = "indices", linematch = 60 }), first, last)
   if new_last < new_first then
     -- The lines have no counterpart, so settle for what replaced their hunk.
-    new_first, new_last = follow(diff(snapshot, text, { result_type = "indices" }), first, last)
+    new_first, new_last = map_range(diff(snapshot, text, { result_type = "indices" }), first, last)
   end
   if new_last < new_first then
     new_first = math.max(1, math.min(new_last, #lines))
